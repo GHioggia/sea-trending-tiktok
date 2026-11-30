@@ -11,6 +11,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -141,6 +142,37 @@ def _git_push(repo_url: str, refspec: str, cwd: str | None = None, force: bool =
     env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"}
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env)
     return r
+
+
+def preflight_push_check():
+    """开跑前先确认推得动 GitHub，把故障点从第 110 分钟提到第 0 分钟。
+
+    推送绕过全局 insteadOf 改写（origin 镜像只读），只能靠 GIT_PUSH_PROXY 出去。
+    代理缺失时 github.com 在沙箱内无法解析，但故障要等到 deploy_pages 才暴露——
+    那时抓取/翻译/洞察已跑完近 2 小时，API 预算也花掉了。这里用一次 ls-remote
+    走与 _git_push 相同的配置提前探路，失败即抛出，由 main() 转成钉钉告警。
+
+    探测必须在仓库外进行：本仓库 .git/config 有一条 http.<github>.proxy 兜底，
+    GIT_CONFIG_GLOBAL=/dev/null 屏蔽不掉仓库级配置，而 deploy_pages 推送时 cwd 是
+    新克隆的 _site，拿不到这条兜底。在仓库内探测会把「_site 推不动」误判为连通。
+    """
+    print("[预检] GitHub 推送连通性...")
+    cmd = ["git"]
+    if GIT_PUSH_PROXY:
+        cmd += ["-c", f"http.proxy={GIT_PUSH_PROXY}"]
+    cmd += ["ls-remote", "--heads", GITHUB_REPO, "gh-pages"]
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"}
+    with tempfile.TemporaryDirectory() as probe_dir:
+        r = subprocess.run(cmd, capture_output=True, text=True, cwd=probe_dir, env=env)
+    if r.returncode != 0:
+        err = r.stderr.strip()
+        # 代理地址可能出现在报错里，不外发到钉钉/日志
+        for secret in {GIT_PUSH_PROXY, GIT_PUSH_PROXY.split("://")[-1]}:
+            if secret:
+                err = err.replace(secret, "<GIT_PUSH_PROXY>")
+        mode = "直连，GIT_PUSH_PROXY 未配置" if not GIT_PUSH_PROXY else "经 GIT_PUSH_PROXY"
+        raise RuntimeError(f"GitHub 推送预检失败（{mode}），已中止本次流水线: {err}")
+    print("  正常")
 
 
 def deploy_pages():
@@ -936,6 +968,8 @@ def _mark_notification_sent(monday: str):
 
 
 def run_weekly():
+    preflight_push_check()
+
     paid_out = False
     for part in SCHEDULE:
         if run_scrape(part) is False:

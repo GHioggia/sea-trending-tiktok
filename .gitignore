@@ -12,6 +12,9 @@ __pycache__/
 # Legacy output (data/ is the canonical source)
 output/
 
+# GitHub Pages 构建产物（deploy_pages 中途失败会残留数百 MB）
+_site/
+
 # OS
 .DS_Store
 Thumbs.db
