@@ -57,7 +57,7 @@ python3 -m http.server 8090
 - **热门话题榜**须用 POST 调 `/api/v1/tiktok/ads/get_trends_hashtag_list`（GET 返回 405）；旧的 `get_hashtag_list` 返回 404，`get_popular_trends` 最后记录为 `code 50004`。
 - **视频搜索**：Web 端 `fetch_search_video` 返回 400；App 端 `/api/v1/tiktok/app/v3/fetch_video_search_result` 可用（支持 `region`、`publish_time=7`），关键词含下划线时可能 400。
 - **封面 HEIC**：App 端接口的 `url_list[0]` 常为 HEIC（PIL 无法解码），需优先选 JPEG/WebP 变体。
-- **Roblox**：explore-api 无官方文档；沙箱直连会被断开，需走代理（`ROBLOX_PROXY`，缺省 `CLAUDE_WEB_PROXY`），且必须用 `requests`（`httpx` 会被服务端断开）；图标在 rbxcdn，走 `COVER_PROXY`。
+- **Roblox**：explore-api 无官方文档；需走代理（`ROBLOX_PROXY`，缺省 `CLAUDE_WEB_PROXY`），且必须用 `requests`（`httpx` 会被服务端断开）；图标在 rbxcdn，走 `COVER_PROXY`。`games.roblox.com`（游戏详情）对沙箱直连出口按地区封锁（403 "This API is unavailable in your country"），榜单/缩略图域名却可直连——所以定时任务环境缺 `ROBLOX_PROXY` 时只有详情静默失败，2026-12-09 起 `.env` 已配置；详情批次连发易 429，循环内已有批间延时，勿删。
 - **TikHub MCP 工具**当前报 session 无效，探测接口请直接用 `api_get` / `api_post`（会计入本地预算）。
 - **LLM 模型链**：所有大模型调用走 `llm.py`，默认链 qwen3.8-max → glm-5.3 → qwen3.7-max（`LLM_MODELS` 环境变量可覆盖），失败自动 fallback；项目代码**不读 `ANTHROPIC_MODEL`**。模型名必须用网关基础名（`xxx[1m]` 是 Claude Code 的 1M 上下文语法，直接当 model 字段传会 400）；glm-5.3 强制开 thinking 且网关不认 `budget_tokens`（thinking 会吃掉几乎全部 max_tokens），`llm_call` 撞到 `enable_thinking` 报错会自动去掉 thinking 参数并把 max_tokens 放大 4 倍（封顶 16384）。`llm.py` 顶部的 `import scraper` 不能删——它负责加载 `.env` 并装配沙箱合并 CA 包（`SSL_CERT_FILE`），缺了它 anthropic SDK 过不了 mitmproxy 的 TLS。
 - **video_id 是 19 位数字**——页面数据源必须用 JSON，不能用 CSV（CSV 会丢失大整数精度，导致 TikTok 链接失效）。
