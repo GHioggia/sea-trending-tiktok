@@ -983,8 +983,10 @@ def fetch_roblox_charts() -> dict:
 
         uids = list(games)
         # 详情/缩略图接口偶发 4xx/5xx：单个批次失败只跳过该批，不得拖垮整轮榜单抓取
+        # 详情接口连续请求易触发 429（重试也常扛不过限流窗口），批间加固定延时
         for i in range(0, len(uids), 50):
             batch = uids[i:i + 50]
+            time.sleep(3)
             try:
                 data = _roblox_get(client, "https://games.roblox.com/v1/games", {"universeIds": ",".join(batch)})
             except Exception as e:
