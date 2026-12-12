@@ -183,7 +183,7 @@ footer{display:flex;justify-content:space-between;margin-top:48px;padding:14px 0
   <div class="hdr">
     <h1>SEA Viral <em>Pulse</em></h1>
     <div class="date-pick">
-      <label for="date-sel">本期</label>
+      <label for="date-sel">选择周报</label>
       <select id="date-sel"><option value="">加载中…</option></select>
     </div>
     <div class="stats" id="stats-bar"></div>
@@ -220,7 +220,7 @@ footer{display:flex;justify-content:space-between;margin-top:48px;padding:14px 0
     <div class="bar2-right">
       <button class="tgl-btn" id="major-toggle" style="display:none" title="默认排除 MLBB / Free Fire / ROV 等头部游戏">显示头部游戏</button>
       <button class="tgl-btn" id="social-toggle" title="跨分类筛选：整蛊、多人、合作、社交推理等">🧑‍🤝‍🧑 只看社交玩法</button>
-      <select class="ctrl" id="time-filter">
+      <select class="ctrl" id="time-filter" aria-label="视频发布时间" title="按所选周报日期往前计算，包含当天">
         <option value="all">全部时间</option>
         <option value="7d" selected>近7天发布</option>
         <option value="72h">近72小时发布</option>
@@ -411,11 +411,14 @@ function esc(s){if(!s)return'';var d=document.createElement('div');d.textContent
 function videoRegions(d){var rs=Array.isArray(d.qrs)?d.qrs.slice():[];if(d.r&&rs.indexOf(d.r)<0)rs.push(d.r);return rs}
 function videoText(d){return [d.d,d.zh,d.h,d.qt,Array.isArray(d.qts)?d.qts.join(' '):'',Array.isArray(d.cats)?d.cats.join(' '):''].join(' ').toLowerCase()}
 function isExcludedGame(d){return /(^|[^a-z])(mlbb|mobile legends|mobilelegends|free fire|freefire|garena free fire|rov thailand|rovthailand|rov)([^a-z]|$)/i.test(videoText(d))}
-function isAge(t,ms){if(!t)return false;var age=Date.now()-new Date(String(t).replace(' ','T')).getTime();return age>=0&&age<=ms}
+// 归档时间没有时区。统一按 UTC 读两个原始日期，避免浏览器时区和夏令时改变时间差。
+var reportEnd=0; // 所选周报次日零点，不含这个时刻
+function videoAge(t){return t?reportEnd-Date.parse(String(t).replace(' ','T')+'Z'):NaN}
+function isAge(t,ms){var age=videoAge(t);return age>0&&age<=ms}
 // 已停止采集的抖音 CN、美食：历史周数据加载时剔除
 function isRetired(d){var rs=videoRegions(d);if(rs.length&&rs.every(function(r){return r==='CN'}))return true;var cs=Array.isArray(d.cats)&&d.cats.length?d.cats:[d.cat];return cs.every(function(c){return c==='food'})}
 // 起量速度：日均播放量，发布不足 1 天按 1 天计
-function velocity(d){if(!d.t)return 0;var days=(Date.now()-new Date(String(d.t).replace(' ','T')).getTime())/864e5;return (+d.p||0)/Math.max(1,days)}
+function velocity(d){var age=videoAge(d.t);return age>0?(+d.p||0)/Math.max(1,age/864e5):0}
 function inCat(d,c){return d.cat===c||(Array.isArray(d.cats)&&d.cats.indexOf(c)>=0)}
 // 游戏、恐怖分类除标签组外，还收录其他分类中文本命中关键词的视频
 function matchesCat(d){
@@ -500,7 +503,7 @@ function doFilter(){
   if(curView!=='tiktok')return;
   var stats=document.getElementById('stats-bar');
   stats.innerHTML='<b>'+filtered.length.toLocaleString()+'</b>共 '+DATA.length.toLocaleString()+' 条视频';
-  stats.title='时间筛选基于视频发布时间，不等同于热度增长。';
+  stats.title='发布时间筛选和起量速度均计算至 '+curDateStr+' 当天结束。';
 }
 
 function card(it,i){
@@ -604,27 +607,45 @@ function renderTopics(){
 }
 
 function loadDate(dateStr){
+  curDateStr=dateStr;
+  reportEnd=Date.parse(dateStr+'T00:00:00Z')+864e5;
+  function period(days){
+    var start=new Date(reportEnd-days*864e5).toISOString().slice(5,10);
+    return (start+' 至 '+dateStr.slice(5)).replace(/-/g,'/');
+  }
+  var timeFilter=document.getElementById('time-filter');
+  timeFilter.querySelector('[value="7d"]').textContent='近7天发布 · '+period(7);
+  timeFilter.querySelector('[value="72h"]').textContent='近72小时发布 · '+period(3);
+  DATA=[];filtered=[];
+  if(curView==='tiktok')document.getElementById('stats-bar').textContent='';
+  document.getElementById('more').style.display='none';
+  document.getElementById('empty-msg').style.display='none';
+  document.getElementById('tag-hint').innerHTML='';
   TOPICS=null;TOPIC_VIDEOS={};renderTopics();
   fetch('data/'+dateStr+'/topics.json?t='+Date.now()).then(function(r){return r.ok?r.json():null}).then(function(d){
-    if(!d)return;
+    if(dateStr!==curDateStr||!d)return;
     return fetch('data/'+dateStr+'/topic_videos.json?t='+Date.now()).then(function(r){return r.ok?r.json():[]}).then(function(vs){
+      if(dateStr!==curDateStr)return;
       TOPIC_VIDEOS={};vs.forEach(function(v){TOPIC_VIDEOS[v.id]=v});TOPICS=d;renderTopics();
     });
   }).catch(function(){});
   RBX=null;RBX_PREV=null;renderRoblox();
-  fetch('data/'+dateStr+'/roblox.json?t='+Date.now()).then(function(r){return r.ok?r.json():null}).then(function(d){RBX=d;renderRoblox()}).catch(function(){});
+  fetch('data/'+dateStr+'/roblox.json?t='+Date.now()).then(function(r){return r.ok?r.json():null}).then(function(d){if(dateStr!==curDateStr)return;RBX=d;renderRoblox()}).catch(function(){});
   var prevDate=DATES[DATES.indexOf(dateStr)+1];
-  if(prevDate)fetch('data/'+prevDate+'/roblox.json?t='+Date.now()).then(function(r){return r.ok?r.json():null}).then(function(d){RBX_PREV=d;renderRoblox()}).catch(function(){});
-  curDateStr=dateStr;
+  if(prevDate)fetch('data/'+prevDate+'/roblox.json?t='+Date.now()).then(function(r){return r.ok?r.json():null}).then(function(d){if(dateStr!==curDateStr)return;RBX_PREV=d;renderRoblox()}).catch(function(){});
+  document.getElementById('loading').textContent='加载中…';
   document.getElementById('loading').style.display='block';
   document.getElementById('grid').innerHTML='';
   INSIGHTS=null;updateInsight();
   fetch('data/'+dateStr+'/insights.json?t='+Date.now()).then(function(r){return r.ok?r.json():null}).then(function(d){
+    if(dateStr!==curDateStr)return;
     INSIGHTS=d;updateInsight();
   }).catch(function(){});
   fetch('data/'+dateStr+'/combined.json?t='+Date.now()).then(function(r){return r.json()}).then(function(d){
-    DATA=d.filter(function(x){return !isRetired(x)});page=1;doFilter();render();
+    if(dateStr!==curDateStr)return;
+    DATA=d.filter(function(x){return !isRetired(x)});page=1;updateHint();doFilter();render();
   }).catch(function(e){
+    if(dateStr!==curDateStr)return;
     document.getElementById('loading').textContent='数据加载失败：'+dateStr;
   });
 }
